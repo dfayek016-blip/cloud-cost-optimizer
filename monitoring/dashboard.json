@@ -1,0 +1,24 @@
+{
+  "widgets": [
+    {"type":"metric","x":0,"y":0,"width":12,"height":6,"properties":{
+      "title":"Lambda invocations","region":"eu-north-1","stat":"Sum","period":300,"view":"timeSeries",
+      "metrics":[["AWS/Lambda","Invocations","FunctionName","cost_analyzer"],["AWS/Lambda","Invocations","FunctionName","cost_api"]]}},
+    {"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{
+      "title":"Lambda errors and throttles","region":"eu-north-1","stat":"Sum","period":300,"view":"timeSeries",
+      "metrics":[["AWS/Lambda","Errors","FunctionName","cost_analyzer"],["AWS/Lambda","Errors","FunctionName","cost_api"],["AWS/Lambda","Throttles","FunctionName","cost_api"]]}},
+    {"type":"metric","x":0,"y":6,"width":12,"height":6,"properties":{
+      "title":"Lambda duration (ms)","region":"eu-north-1","stat":"Average","period":300,"view":"timeSeries",
+      "metrics":[["AWS/Lambda","Duration","FunctionName","cost_analyzer"],["AWS/Lambda","Duration","FunctionName","cost_api"]]}},
+    {"type":"metric","x":12,"y":6,"width":12,"height":6,"properties":{
+      "title":"Concurrent executions (scaling)","region":"eu-north-1","stat":"Maximum","period":60,"view":"timeSeries",
+      "metrics":[["AWS/Lambda","ConcurrentExecutions","FunctionName","cost_api"]]}},
+    {"type":"metric","x":0,"y":12,"width":12,"height":6,"properties":{
+      "title":"API requests and errors","region":"eu-north-1","stat":"Sum","period":60,"view":"timeSeries",
+      "metrics":[["AWS/ApiGateway","Count","ApiId","ug2z1xwx31"],["AWS/ApiGateway","4xx","ApiId","ug2z1xwx31"],["AWS/ApiGateway","5xx","ApiId","ug2z1xwx31"]]}},
+    {"type":"metric","x":12,"y":12,"width":12,"height":6,"properties":{
+      "title":"API latency (ms)","region":"eu-north-1","stat":"Average","period":60,"view":"timeSeries",
+      "metrics":[["AWS/ApiGateway","Latency","ApiId","ug2z1xwx31"]]}},
+    {"type":"alarm","x":0,"y":18,"width":24,"height":3,"properties":{
+      "title":"Alarms","alarms":["arn:aws:cloudwatch:eu-north-1:017942701389:alarm:cost-analyzer-errors"]}}
+  ]
+}

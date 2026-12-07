@@ -1,0 +1,26 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "UpdateLambdaCode",
+      "Effect": "Allow",
+      "Action": "lambda:UpdateFunctionCode",
+      "Resource": [
+        "arn:aws:lambda:eu-north-1:017942701389:function:cost_analyzer",
+        "arn:aws:lambda:eu-north-1:017942701389:function:cost_api"
+      ]
+    },
+    {
+      "Sid": "UploadDashboard",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::cost-dashboard-017942701389/*"
+    },
+    {
+      "Sid": "RefreshCloudFront",
+      "Effect": "Allow",
+      "Action": "cloudfront:CreateInvalidation",
+      "Resource": "arn:aws:cloudfront::017942701389:distribution/EX3IZ41YLCTUS"
+    }
+  ]
+}

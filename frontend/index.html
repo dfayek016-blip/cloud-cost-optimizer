@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloud Cost Optimizer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #1d2433; --muted: #5f6b7a;
+    --line: #e3e7ee; --accent: #2f6fde; --good: #1f8a4c; --warn: #c2410c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 18px 32px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 20px; }
+  header small { color: var(--muted); }
+  #user { display: flex; gap: 12px; align-items: center; color: var(--muted); font-size: 14px; }
+  button { font: inherit; padding: 7px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  main { max-width: 1100px; margin: 0 auto; padding: 28px 24px 60px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .tile, .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .tile .label { color: var(--muted); font-size: 13px; }
+  .tile .value { font-size: 30px; font-weight: 600; margin-top: 6px; }
+  .tile .value.good { color: var(--good); }
+  .tile .value.warn { color: var(--warn); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .card h2 { margin: 0 0 14px; font-size: 16px; }
+  .chart-box { position: relative; height: 260px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .note { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  #status { padding: 40px; text-align: center; color: var(--muted); }
+  .error { color: var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Cloud Cost Optimizer</h1>
+    <small id="subtitle">Loading the latest report…</small>
+  </div>
+  <div id="user"></div>
+</header>
+
+<main>
+  <div id="status">Loading…</div>
+
+  <div id="content" hidden>
+    <section class="tiles">
+      <div class="tile"><div class="label">Spent this month so far</div><div class="value" id="mtd">–</div></div>
+      <div class="tile"><div class="label">Forecast for end of month</div><div class="value" id="forecast">–</div></div>
+      <div class="tile"><div class="label">Potential saving per month</div><div class="value good" id="saving">–</div></div>
+      <div class="tile"><div class="label">Idle resources found</div><div class="value warn" id="idleCount">–</div></div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <h2>Cost by service (this month)</h2>
+        <div class="chart-box"><canvas id="serviceChart"></canvas></div>
+        <div class="note" id="serviceNote"></div>
+      </div>
+      <div class="card">
+        <h2>Spend over time (one point per report)</h2>
+        <div class="chart-box"><canvas id="historyChart"></canvas></div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom:20px">
+      <h2>Idle resources and saving tips</h2>
+      <table>
+        <thead><tr><th>Type</th><th>ID</th><th>Detail</th><th>Saving / month</th><th>Tip</th></tr></thead>
+        <tbody id="idleRows"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Report history</h2>
+      <table>
+        <thead><tr><th>Date</th><th>Spent this month</th><th>Forecast</th><th>Potential saving</th><th>Idle resources</th></tr></thead>
+        <tbody id="historyRows"></tbody>
+      </table>
+    </section>
+  </div>
+</main>
+
+<script>
+// ============ CONFIG: the only part you need to edit ============
+const CONFIG = {
+  API_URL: "https://ug2z1xwx31.execute-api.eu-north-1.amazonaws.com/reports",
+  // Fill these two after you create the Cognito login. Leave them empty to skip login.
+  COGNITO_DOMAIN: "https://eu-north-1g1ztkxxyb.auth.eu-north-1.amazoncognito.com",
+  CLIENT_ID: "3vjk6q5h40mkqede72jd48qsmn"
+};
+// ================================================================
+
+const loginEnabled = CONFIG.COGNITO_DOMAIN && CONFIG.CLIENT_ID;
+const redirectUri = window.location.origin + window.location.pathname;
+
+function money(v) {
+  return typeof v === "number" ? "$" + v.toFixed(2) : String(v);
+}
+
+function decodeJwt(token) {
+  try { return JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); }
+  catch (e) { return null; }
+}
+
+function base64Url(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// Login with the Authorization Code flow + PKCE (no client secret in the browser)
+async function goToLogin() {
+  const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+  sessionStorage.setItem("pkce_verifier", verifier);
+  const challenge = base64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  const url = CONFIG.COGNITO_DOMAIN + "/oauth2/authorize"
+    + "?client_id=" + encodeURIComponent(CONFIG.CLIENT_ID)
+    + "&response_type=code"
+    + "&scope=" + encodeURIComponent("openid email")
+    + "&redirect_uri=" + encodeURIComponent(redirectUri)
+    + "&code_challenge_method=S256&code_challenge=" + challenge;
+  window.location.replace(url);
+}
+
+function logout() {
+  sessionStorage.removeItem("id_token");
+  window.location.replace(CONFIG.COGNITO_DOMAIN + "/logout"
+    + "?client_id=" + encodeURIComponent(CONFIG.CLIENT_ID)
+    + "&logout_uri=" + encodeURIComponent(redirectUri));
+}
+
+async function getToken() {
+  if (!loginEnabled) return null;
+  // Coming back from the Cognito login page with ?code=...: swap the code for tokens
+  const code = new URLSearchParams(window.location.search).get("code");
+  if (code) {
+    history.replaceState(null, "", redirectUri);
+    const res = await fetch(CONFIG.COGNITO_DOMAIN + "/oauth2/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: CONFIG.CLIENT_ID,
+        code: code,
+        redirect_uri: redirectUri,
+        code_verifier: sessionStorage.getItem("pkce_verifier") || ""
+      })
+    });
+    if (res.ok) sessionStorage.setItem("id_token", (await res.json()).id_token);
+    sessionStorage.removeItem("pkce_verifier");
+  }
+  const token = sessionStorage.getItem("id_token");
+  const claims = token && decodeJwt(token);
+  if (!claims || claims.exp * 1000 < Date.now()) {
+    sessionStorage.removeItem("id_token");
+    await goToLogin();
+    return undefined; // page is redirecting
+  }
+  document.getElementById("user").innerHTML =
+    "<span>" + (claims.email || "Signed in") + "</span><button id='logoutBtn'>Sign out</button>";
+  document.getElementById("logoutBtn").onclick = logout;
+  return token;
+}
+
+async function load() {
+  const token = await getToken();
+  if (token === undefined) return;
+
+  const headers = token ? { Authorization: "Bearer " + token } : {};
+  let reports;
+  try {
+    const res = await fetch(CONFIG.API_URL, { headers });
+    if (res.status === 401 && loginEnabled) { sessionStorage.removeItem("id_token"); goToLogin(); return; }
+    if (!res.ok) throw new Error("API returned " + res.status);
+    reports = await res.json();
+  } catch (e) {
+    document.getElementById("status").innerHTML = "<span class='error'>Could not load the reports: " + e.message + "</span>";
+    return;
+  }
+
+  if (!reports.length) {
+    document.getElementById("status").textContent = "No reports yet. Run the cost_analyzer Lambda once.";
+    return;
+  }
+
+  reports.sort((a, b) => b.report_date.localeCompare(a.report_date)); // newest first
+  const latest = reports[0];
+  const idle = latest.idle_resources || [];
+
+  document.getElementById("status").hidden = true;
+  document.getElementById("content").hidden = false;
+  document.getElementById("subtitle").textContent = "Latest report: " + latest.report_date + " · " + reports.length + " report(s) saved";
+
+  document.getElementById("mtd").textContent = money(latest.month_to_date_usd);
+  document.getElementById("forecast").textContent =
+    typeof latest.forecast_usd === "number" ? money(latest.forecast_usd) : "Not available yet";
+  document.getElementById("saving").textContent = money(latest.potential_monthly_saving_usd);
+  document.getElementById("idleCount").textContent = idle.length;
+
+  // Idle resources table
+  document.getElementById("idleRows").innerHTML = idle.length
+    ? idle.map(i => "<tr><td>" + i.type + "</td><td>" + i.id + "</td><td>" + i.detail +
+        "</td><td class='num'>" + money(i.monthly_saving) + "</td><td>" + i.tip + "</td></tr>").join("")
+    : "<tr><td colspan='5'>No idle resources found. Nice work!</td></tr>";
+
+  // History table
+  document.getElementById("historyRows").innerHTML = reports.map(r =>
+    "<tr><td>" + r.report_date + "</td><td class='num'>" + money(r.month_to_date_usd) +
+    "</td><td class='num'>" + (typeof r.forecast_usd === "number" ? money(r.forecast_usd) : "–") +
+    "</td><td class='num'>" + money(r.potential_monthly_saving_usd) +
+    "</td><td>" + (r.idle_resources || []).length + "</td></tr>").join("");
+
+  // Chart 1: cost by service (latest report), biggest first
+  const services = Object.entries(latest.cost_by_service || {}).sort((a, b) => b[1] - a[1]);
+  const anySpend = services.some(s => s[1] > 0);
+  document.getElementById("serviceNote").textContent = anySpend ? "" :
+    "Every service is at $0.00 so far: the account is inside its free credits.";
+  new Chart(document.getElementById("serviceChart"), {
+    type: "bar",
+    data: {
+      labels: services.map(s => s[0]),
+      datasets: [{ label: "USD", data: services.map(s => s[1]), backgroundColor: "#2f6fde", borderRadius: 4 }]
+    },
+    options: {
+      indexAxis: "y", maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: { x: { beginAtZero: true, suggestedMax: anySpend ? undefined : 1, ticks: { callback: v => "$" + v } } }
+    }
+  });
+
+  // Chart 2: month-to-date spend and potential saving over time (oldest to newest)
+  const ordered = [...reports].reverse();
+  new Chart(document.getElementById("historyChart"), {
+    type: "line",
+    data: {
+      labels: ordered.map(r => r.report_date),
+      datasets: [
+        { label: "Spent this month", data: ordered.map(r => r.month_to_date_usd), borderColor: "#2f6fde", backgroundColor: "#2f6fde", tension: 0.2 },
+        { label: "Potential saving / month", data: ordered.map(r => r.potential_monthly_saving_usd), borderColor: "#1f8a4c", backgroundColor: "#1f8a4c", tension: 0.2 }
+      ]
+    },
+    options: {
+      maintainAspectRatio: false,
+      scales: { y: { beginAtZero: true, ticks: { callback: v => "$" + v } } }
+    }
+  });
+}
+
+load();
+</script>
+</body>
+</html>
