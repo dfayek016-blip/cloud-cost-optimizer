@@ -1,0 +1,59 @@
+name: Test and deploy
+
+# Runs on every push to main, and can also be started by hand from the Actions tab.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  AWS_REGION: eu-north-1
+  BUCKET: cost-dashboard-017942701389
+  DISTRIBUTION_ID: EX3IZ41YLCTUS
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install test tools
+        run: pip install boto3 pytest
+      - name: Check the Lambda code compiles
+        run: python -m py_compile lambdas/cost_analyzer/lambda_function.py lambdas/cost_api/lambda_function.py
+      - name: Run unit tests
+        run: pytest -q tests
+
+  deploy:
+    needs: test   # deploy only if the tests pass
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (from GitHub Secrets, never from the code)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy the cost_analyzer Lambda
+        run: |
+          cd lambdas/cost_analyzer && zip -q ../../cost_analyzer.zip lambda_function.py && cd ../..
+          aws lambda update-function-code --function-name cost_analyzer --zip-file fileb://cost_analyzer.zip > /dev/null
+
+      - name: Deploy the cost_api Lambda
+        run: |
+          cd lambdas/cost_api && zip -q ../../cost_api.zip lambda_function.py && cd ../..
+          aws lambda update-function-code --function-name cost_api --zip-file fileb://cost_api.zip > /dev/null
+
+      - name: Upload the dashboard to S3
+        run: aws s3 cp frontend/index.html s3://$BUCKET/index.html --content-type "text/html"
+
+      - name: Refresh the CloudFront cache
+        run: aws cloudfront create-invalidation --distribution-id $DISTRIBUTION_ID --paths "/*" > /dev/null
+
+      - name: Done
+        run: echo "Deployed. Open https://d1wp86d061w7w9.cloudfront.net"
